@@ -95,6 +95,7 @@ details{margin-top:24px}summary{min-height:44px;cursor:pointer;font-weight:700;l
 <section class="band sum"><div class="in">
  <h2>항목별 합계</h2><div id="cats"></div>
  <div class="row tot"><span>총 합계</span><span class="n" id="total">0원</span></div>
+ <button id="pdf" class="main" style="width:100%;min-height:52px;margin-top:20px">PDF로 저장</button>
  <details id="mg"><summary>소비 항목 관리</summary><div id="cm"></div>
  <form id="cf" class="cm"><input id="cn" placeholder="새 항목 이름" aria-label="새 항목 이름" maxlength="20"><button class="main">추가</button></form></details>
  <details id="bk"><summary>백업과 복원</summary>
@@ -172,7 +173,7 @@ function head(){
  const f=total('fixed'),v=total('saving'),x=total('extra'),s=entries.reduce((a,x)=>a+num(x.amt),0),i=income(),left=i+x-f-v-s;
  $('mon').textContent=m.slice(0,4)+'년 '+(+m.slice(5))+'월';
  $('leftL').textContent=(m===today().slice(0,7)?'이번 달':+m.slice(5)+'월')+(left<0?' 초과한 돈':' 남은 돈');
- $('left').textContent=won(Math.abs(left))+'원';$('eI').textContent=won(i);$('eX').textContent='+ '+won(x);$('eF').textContent='− '+won(f);$('eV').textContent='− '+won(v);$('eS').textContent='− '+won(s);$('total').textContent=won(s)+'원';
+ $('left').textContent=won(Math.abs(left))+'원';$('eI').textContent=won(i);$('eX').textContent='+ '+won(x);$('eF').textContent='− '+won(f);$('eV').textContent='− '+won(v);$('eS').textContent='− '+won(s);$('total').textContent=won(s)+'원';$('pdf').textContent=+m.slice(5)+'월 기록 PDF로 저장';
 }
 // Rebuild a list of inputs only when its rows change; otherwise update values in place, so focus survives a save.
 const rows=(box,list,html,vals,empty)=>{
@@ -298,14 +299,60 @@ async function start(s){
 }
 start();
 
+const send=async file=>{
+ if(/iPhone|iPad|Android/.test(navigator.userAgent)&&navigator.canShare?.({files:[file]}))return navigator.share({files:[file]});
+ const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+};
+
+// Monthly PDF: each A4 page is drawn on a canvas with the phone's own Korean font, then stored as one JPEG per page.
+function monthPages(){
+ const W=1240,H=1754,M=90,R=W-M,S=1.5,pages=[];let c,y;
+ const font=(z,b)=>c.font=(b?'700 ':'400 ')+z+'px "IBM Plex Sans KR","Noto Sans KR","Apple SD Gothic Neo",sans-serif';
+ const txt=(t,x,z,o={})=>{font(z,o.b);c.fillStyle=o.c||'#14181d';c.textAlign=o.r?'right':'left';c.fillText(t,x,y)};
+ const line=(w,k)=>{c.fillStyle=k||'#dce1e7';c.fillRect(M,y,R-M,w)};
+ const page=()=>{const v=document.createElement('canvas');v.width=W*S;v.height=H*S;c=v.getContext('2d');c.scale(S,S);c.fillStyle='#fff';c.fillRect(0,0,W,H);pages.push(v);y=M+30};
+ const room=h=>{if(y+h>H-M-30)page()};
+ const wrap=(t,w,z)=>{font(z);const o=[];let l='';for(const ch of t){if(l&&c.measureText(l+ch).width>w){o.push(l);l=''}l+=ch}o.push(l);return o};
+ const head2=t=>{room(150);y+=52;txt(t,M,32,{b:1});y+=18;line(3,'#14181d');y+=6};
+ const row=(a,b,v,bold)=>{const L=wrap(b,R-M-(a?170:0)-230,24);room(L.length*34+16);y+=34;if(a)txt(a,M,22,{c:'#5a6470'});txt(won(v)+'원',R,24,{r:1,b:1});L.forEach((l,i)=>{if(i)y+=34;txt(l,M+(a?170:0),24,{b:bold})});y+=14;line(1)};
+ const label=m.slice(0,4)+'년 '+(+m.slice(5))+'월',spent=entries.reduce((a,x)=>a+num(x.amt),0),i=income(),x=total('extra'),f=total('fixed'),v=total('saving'),left=i+x-f-v-spent;
+ page();y+=20;txt(label+' 가계부',M,48,{b:1});y+=40;
+ c.fillStyle='#e6eaef';c.fillRect(M,y,R-M,190);y+=52;txt(left<0?'초과한 돈':'남은 돈',M+30,24);txt(won(Math.abs(left))+'원',R-30,44,{r:1,b:1});
+ y+=60;const five=[['월급',i,''],['추가금',x,'+ '],['고정지출',f,'− '],['저축&투자',v,'− '],['소비',spent,'− ']],y0=y;
+ five.forEach(([n,a,g],k)=>{y=y0;txt(n,M+30+k*205,20,{c:'#5a6470'});y+=36;txt(g+won(a),M+30+k*205,24,{b:1})});y=y0+78;
+ for(const k in LISTS){const l=listOf(k).filter(e=>e.name||num(e.amt));if(l.length){head2(LISTS[k][0]);l.forEach(e=>row('',e.name||'이름 없음',e.amt))}}
+ const s=sumBy();head2('항목별 합계');shown(s).filter(k=>s[k.id]).sort((a,b)=>s[b.id]-s[a.id]).forEach(k=>row('',k.name,s[k.id]));row('','총 합계',spent,1);
+ head2('날짜별 소비');
+ const by={};for(const e of entries)(by[e.date]??=[]).push(e);
+ const ds=Object.keys(by).sort();if(!ds.length){y+=40;txt('기록이 없어요.',M,24,{c:'#5a6470'})}
+ for(const d of ds){const l=by[d].sort((a,b)=>num(a.ts)-num(b.ts));room(130);y+=46;txt(dayName(d),M,25,{b:1});txt('하루 합계 '+won(l.reduce((a,e)=>a+num(e.amt),0))+'원',R,22,{r:1,c:'#5a6470'});y+=14;line(2,'#66758a');l.forEach(e=>{const n=nameOf(e.cat);font(22);let a=n;while(c.measureText(a).width>155)a=a.slice(0,-1);row(a===n?n:a.slice(0,-1)+'…',e.item||n,e.amt)})}
+ pages.forEach((p,k)=>{c=p.getContext('2d');y=H-50;txt(label+' 가계부',M,18,{c:'#5a6470'});txt((k+1)+' / '+pages.length,R,18,{r:1,c:'#5a6470'})});
+ return pages;
+}
+function toPdf(pages){
+ const enc=new TextEncoder,out=[],off=[];let len=0;
+ const put=v=>{const b=typeof v==='string'?enc.encode(v):v;out.push(b);len+=b.length},obj=(n,...v)=>{off[n]=len;put(n+' 0 obj\n');v.forEach(put);put('\nendobj\n')};
+ put('%PDF-1.4\n');obj(1,'<</Type/Catalog/Pages 2 0 R>>');
+ obj(2,`<</Type/Pages/Count ${pages.length}/Kids[${pages.map((_,i)=>3+i*3+' 0 R').join(' ')}]>>`);
+ pages.forEach((p,i)=>{const n=3+i*3,j=Uint8Array.from(atob(p.toDataURL('image/jpeg',.9).split(',')[1]),x=>x.charCodeAt(0)),d='q 595 0 0 842 0 0 cm /I Do Q';
+  obj(n,`<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</XObject<</I ${n+1} 0 R>>>>/Contents ${n+2} 0 R>>`);
+  obj(n+1,`<</Type/XObject/Subtype/Image/Width ${p.width}/Height ${p.height}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${j.length}>>\nstream\n`,j,'\nendstream');
+  obj(n+2,`<</Length ${d.length}>>\nstream\n${d}\nendstream`)});
+ const at=len,N=off.length;put(`xref\n0 ${N}\n0000000000 65535 f \n`);for(let i=1;i<N;i++)put(String(off[i]).padStart(10,'0')+' 00000 n \n');
+ put(`trailer\n<</Size ${N}/Root 1 0 R>>\nstartxref\n${at}\n%%EOF`);return new Blob(out,{type:'application/pdf'});
+}
+$('pdf').onclick=async()=>{
+ try{await send(new File([toPdf(monthPages())],'가계부-'+m+'.pdf',{type:'application/pdf'}))}
+ catch(e){if(e.name!=='AbortError')toast('PDF를 만들지 못했어요. 다시 눌러 주세요')}
+};
+
 const backupNote=()=>{const d=localStorage.getItem(BK);$('bd').textContent=d?'마지막 백업: '+d:'아직 백업한 적이 없어요.'};
 $('bk').ontoggle=backupNote;
 $('bs').onclick=async()=>{
  const data={app:'ledger',version:1,docs:Object.fromEntries(keys().map(k=>[k.slice(PRE.length),JSON.parse(localStorage.getItem(k))]))};
  const file=new File([JSON.stringify(data,null,1)],'가계부-백업-'+today()+'.json',{type:'application/json'});
  try{
-  if(/iPhone|iPad|Android/.test(navigator.userAgent)&&navigator.canShare?.({files:[file]}))await navigator.share({files:[file]});
-  else{const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)}
+  await send(file);
   localStorage.setItem(BK,today());backupNote();
  }catch(e){if(e.name!=='AbortError')toast('백업 파일을 만들지 못했어요')}
 };
